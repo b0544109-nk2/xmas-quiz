@@ -1,0 +1,504 @@
+import { openStore } from "./store.js?v=6";
+
+const q = new URLSearchParams(location.search);
+const room = (q.get("room") || "xmas").replace(/[^\w-]/g, "") || "xmas";
+const role = q.get("role");
+const app = document.getElementById("app");
+
+let S = {};
+let store;
+
+// ---------- 状態の読み出し ----------
+const DEF = { buzzerLimit: 30, extra: 10, ptBuzzer: 3, ptOther: 1, ptWrong: 0 };
+const settings = () => ({ ...DEF, ...(S.settings || {}) });
+const game = () => ({ round: 1, armed: false, reveal: 0, view: "grid", ...(S.game || {}) });
+const players = () =>
+  Object.entries(S.players || {})
+    .map(([id, p]) => ({ id, score: 0, ...p }))
+    .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+const rk = (g = game()) => "r" + g.round;
+const answers = () => (S.answers || {})[rk()] || {};
+const marks = () => (S.marks || {})[rk()] || {};
+const nameOf = (id) => S.players?.[id]?.name || "？";
+const sec = (ms) => Math.max(0, Math.ceil(ms / 1000));
+
+// 早押し後のタイマーはデータから毎回計算する（誰かが止めなくても全員同じ結果になる）
+function timing(g = game(), s = settings()) {
+  if (!g.buzzer) return { phase: g.armed ? "armed" : "idle" };
+  if (g.reveal > 0) return { phase: "closed" };
+  const now = store.now();
+  const limitAt = g.buzzAt + s.buzzerLimit * 1000;
+  const doneAt = g.submittedAt ? Math.min(g.submittedAt, limitAt) : now >= limitAt ? limitAt : null;
+  if (g.closedAt && now >= g.closedAt) return { phase: "closed" };
+  if (doneAt == null) return { phase: "buzzer", remain: limitAt - now };
+  const deadline = doneAt + s.extra * 1000;
+  if (now < deadline) return { phase: "countdown", remain: deadline - now };
+  return { phase: "closed" };
+}
+
+function statusText(g, t) {
+  if (g.reveal > 0) {
+    if (g.judged === "correct") return "⭕ 正解！";
+    if (g.judged === "wrong") return "❌ 不正解… 全員オープン！";
+    if (g.reveal >= 2) return "全員オープン！";
+    return `${nameOf(g.buzzer)} さんの回答は…`;
+  }
+  switch (t.phase) {
+    case "idle": return "準備中";
+    case "armed": return "🔔 早押し受付中";
+    case "buzzer": return `⚡ ${nameOf(g.buzzer)} さん！ 回答中（${sec(t.remain)}）`;
+    case "countdown": return `⏱ のこり ${sec(t.remain)} 秒`;
+    case "closed": return "締め切り！";
+  }
+}
+
+// ---------- 小道具 ----------
+function el(html) {
+  const t = document.createElement("template");
+  t.innerHTML = html.trim();
+  return t.content.firstElementChild;
+}
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+// ---------- アイコン ----------
+// X のアカウント名があれば icons/<アカウント名>.jpg（事前にダウンロードして同梱）→ 無ければ unavatar → それも無ければ頭文字の丸
+function hueOf(s) { let h = 0; for (const c of String(s)) h = (h * 31 + c.codePointAt(0)) % 360; return h; }
+function avatar(p, cls = "") {
+  const ch = esc([...(p.name || "？")][0]);
+  const h = hueOf(p.name);
+  if (p.x) return `<img class="av ${cls}" src="icons/${encodeURIComponent(p.x)}.jpg" data-x="${esc(p.x)}" data-ch="${ch}" data-h="${h}" alt="">`;
+  return `<span class="av fb ${cls}" style="--h:${h}">${ch}</span>`;
+}
+document.addEventListener("error", (e) => {
+  const img = e.target;
+  if (!(img instanceof HTMLImageElement) || !img.classList.contains("av")) return;
+  if (!img.dataset.tried) { img.dataset.tried = "1"; img.src = `https://unavatar.io/x/${encodeURIComponent(img.dataset.x)}?fallback=false`; return; }
+  const s = document.createElement("span");
+  s.className = img.className + " fb"; s.style.setProperty("--h", img.dataset.h); s.textContent = img.dataset.ch;
+  img.replaceWith(s);
+}, true);
+
+// 2回タップで実行（誤操作よけ。ブラウザの confirm が使えない環境でも動く）
+function twoTap(btn, fn, ask = "もう一度タップで実行") {
+  if (btn.dataset.armed) { delete btn.dataset.armed; btn.textContent = btn.dataset.label; fn(); return; }
+  btn.dataset.label = btn.textContent; btn.dataset.armed = "1"; btn.textContent = "⚠ " + ask;
+  setTimeout(() => { if (btn.dataset.armed) { delete btn.dataset.armed; btn.textContent = btn.dataset.label; } }, 3000);
+}
+function flash(btn, msg) {
+  const old = btn.textContent; btn.textContent = msg; setTimeout(() => (btn.textContent = old), 1500);
+}
+const playerUrl = () => `${location.origin}${location.pathname}?room=${room}&role=player`;
+
+let audio;
+function beep(freq, dur = 0.15, type = "square", vol = 0.15, delay = 0) {
+  if (!audio) return;
+  const o = audio.createOscillator(), gn = audio.createGain();
+  o.type = type; o.frequency.value = freq;
+  const t0 = audio.currentTime + delay;
+  gn.gain.setValueAtTime(vol, t0);
+  gn.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  o.connect(gn).connect(audio.destination);
+  o.start(t0); o.stop(t0 + dur);
+}
+const sfx = {
+  buzz: () => { beep(880, 0.12); beep(1320, 0.3, "square", 0.15, 0.12); },
+  tick: () => beep(660, 0.08, "sine", 0.2),
+  end: () => beep(440, 0.6, "triangle", 0.25),
+  correct: () => [784, 988, 1175, 1568].forEach((f, i) => beep(f, 0.25, "triangle", 0.2, i * 0.1)),
+  wrong: () => { beep(150, 0.5, "sawtooth", 0.15); beep(140, 0.5, "sawtooth", 0.15, 0.25); },
+  flip: () => beep(1200, 0.05, "sine", 0.1),
+};
+
+// ---------- LINE のアプリ内ブラウザ対策 ----------
+// LINE 公式の openExternalBrowser=1 を付けて開き直すと、外のブラウザ（Chrome / Safari）で開く。
+// それでも LINE 内に残ったときは上部に案内を出す。デモの小窓の中では親ページが案内を出すので何もしない。
+function escapeLine() {
+  if (!/\bLine\//i.test(navigator.userAgent) || window.top !== window) return;
+  if (!/openExternalBrowser=1/.test(location.search)) {
+    const u = new URL(location.href); u.searchParams.set("openExternalBrowser", "1");
+    location.replace(u.href); return;
+  }
+  document.body.prepend(el(`<div class="linewarn"><b>LINEの中のブラウザだと正しく動かないよ</b><br>右上のメニュー（︙ や 共有ボタン）から「ブラウザで開く」「Safariで開く」を選んで、Chrome か Safari で開き直してね。</div>`));
+}
+
+// ---------- 起動 ----------
+(async () => {
+  escapeLine();
+  store = await openStore(room);
+  const view = { screen: Screen, host: Host, player: Player }[role] || Landing;
+  const v = view();
+  if (store.mode === "local") {
+    document.body.appendChild(el(`<div class="localbadge">ローカルモード（このPC内だけ）</div>`));
+  }
+  let loaded = false;
+  store.subscribe((s) => { S = s; loaded = true; v.render(); });
+  setInterval(() => loaded && v.render(), 200);
+})();
+
+// ---------- トップ ----------
+function Landing() {
+  document.body.className = "landing";
+  const base = `${location.pathname}?room=${room}`;
+  app.innerHTML = `
+    <h1>🎄 クリスマス会 早押しクイズ</h1>
+    <p class="muted">部屋: <b>${esc(room)}</b></p>
+    <a class="bigbtn" href="${base}&role=screen">📺 スクリーン（みんなで見る画面）</a>
+    <a class="bigbtn" href="${base}&role=host">🎤 司会（ななっちゃん用）</a>
+    <a class="bigbtn" href="${base}&role=player">📱 プレイヤー（参加者のスマホ）</a>
+    <a class="bigbtn ghost" href="demo.html?room=demo">🧪 デモ（全部の画面を1枚で試す）</a>`;
+  return { render() {} };
+}
+
+// ---------- スクリーン ----------
+function Screen() {
+  document.body.className = "screen";
+  app.innerHTML = `
+    <header><div class="title">🎄 あらすじクイズ</div><div class="round"></div></header>
+    <div class="status"></div>
+    <main><div class="grid"></div><div class="rank hidden"></div></main>
+    <div class="qr hidden"><div class="qrbox"></div><p>スマホで読み取って参加！</p><p class="url"></p></div>
+    <button class="soundbtn">🔊 クリックで効果音ON</button>`;
+  const $ = (s) => app.querySelector(s);
+  const grid = $(".grid"), rank = $(".rank"), statusEl = $(".status"), qr = $(".qr");
+  $(".soundbtn").onclick = (e) => { audio = new AudioContext(); e.target.remove(); };
+  $(".url").textContent = playerUrl();
+  if (window.qrcode) {
+    const qc = window.qrcode(0, "M"); qc.addData(playerUrl()); qc.make();
+    $(".qrbox").innerHTML = qc.createSvgTag({ cellSize: 10, margin: 2, scalable: true });
+  }
+  const tiles = new Map();
+  let prev = {}, rankKey = "";
+
+  return {
+    render() {
+      const g = game(), t = timing(g), ps = players(), ans = answers(), mk = marks();
+      $(".round").textContent = `第 ${g.round} 問`;
+      statusEl.textContent = statusText(g, t);
+      statusEl.className = "status " + t.phase + (g.judged ? " " + g.judged : "");
+      qr.classList.toggle("hidden", !g.showQR);
+
+      // 効果音
+      const secLeft = t.phase === "countdown" ? sec(t.remain) : null;
+      if (g.buzzer && g.buzzer !== prev.buzzer) sfx.buzz();
+      if (secLeft != null && secLeft <= 3 && secLeft !== prev.secLeft) sfx.tick();
+      if (t.phase === "closed" && prev.phase && prev.phase !== "closed" && !g.reveal) sfx.end();
+      if (g.reveal !== prev.reveal && g.reveal > 0) sfx.flip();
+      if (g.judged && g.judged !== prev.judged) sfx[g.judged]();
+      prev = { buzzer: g.buzzer, secLeft, phase: t.phase, reveal: g.reveal, judged: g.judged };
+
+      const showRank = g.view === "rank";
+      grid.classList.toggle("hidden", showRank);
+      rank.classList.toggle("hidden", !showRank);
+
+      if (showRank) {
+        const sorted = [...ps].sort((a, b) => b.score - a.score);
+        const key = JSON.stringify(sorted.map((p) => [p.name, p.score, p.x]));
+        if (key !== rankKey) {
+          rankKey = key;
+          let r = 0, last = null;
+          rank.innerHTML = sorted.map((p, i) => {
+            if (p.score !== last) { r = i + 1; last = p.score; }
+            return `<div class="rankrow r${r}"><span class="rn">${r}</span><span class="rname">${avatar(p)}${esc(p.name)}</span><span class="rscore">${p.score} pt</span></div>`;
+          }).join("");
+        }
+        return;
+      }
+
+      const ids = ps.map((p) => `${p.id}:${p.x || ""}`).join(",");
+      if (grid.dataset.ids !== ids) {
+        grid.dataset.ids = ids;
+        grid.innerHTML = ""; tiles.clear();
+        grid.style.setProperty("--cols", Math.max(1, Math.ceil(Math.sqrt(ps.length))));
+        for (const p of ps) {
+          const tile = el(`<div class="tile"><div class="inner">
+            <div class="face front">${avatar(p, "avbig")}<div class="name"></div><div class="typing"></div><div class="pts"></div></div>
+            <div class="face back"><div class="who">${avatar(p, "mini")}<span class="name"></span></div><div class="ans"></div><div class="delta"></div></div>
+          </div></div>`);
+          grid.appendChild(tile); tiles.set(p.id, tile);
+        }
+      }
+      for (const p of ps) {
+        const tile = tiles.get(p.id);
+        const isB = g.buzzer === p.id;
+        const flipped = g.reveal >= 2 || (g.reveal >= 1 && isB);
+        const ok = isB ? g.judged === "correct" : !!mk[p.id];
+        tile.classList.toggle("buzzer", isB);
+        tile.classList.toggle("flipped", flipped);
+        tile.classList.toggle("correct", flipped && ok);
+        tile.classList.toggle("wrong", flipped && isB && g.judged === "wrong");
+        tile.querySelectorAll(".name").forEach((n) => (n.textContent = p.name));
+        const txt = ans[p.id]?.text?.trim();
+        tile.querySelector(".typing").textContent = g.buzzer ? (txt ? "✍️ 回答あり" : "…") : "";
+        tile.querySelector(".pts").textContent = `${p.score} pt`;
+        tile.querySelector(".ans").textContent = txt || "（無回答）";
+        const d = g.scored ? g.lastDelta?.[p.id] : 0;
+        tile.querySelector(".delta").textContent = d ? (d > 0 ? `+${d}` : d) : "";
+      }
+    },
+  };
+}
+
+// ---------- 司会（ななっちゃん） ----------
+function Host() {
+  document.body.className = "host";
+  app.innerHTML = `
+    <div class="hostbar"><span class="round"></span><span class="status"></span></div>
+    <div class="main-actions"></div>
+    <div class="answers-panel"></div>
+    <div class="sub-actions">
+      <button data-a="view">🏆 順位表 ⇄ 回答パネル</button>
+      <button data-a="qr">📷 参加用QRを出す/消す</button>
+      <button data-a="redo">↩ 早押しをやり直す</button>
+    </div>
+    <details class="settings"><summary>⚙ 設定・参加者・得点修正</summary>
+      <label>参加者（1行に1人・この順でパネルに並ぶ）<br><small>「名前 @Xのアカウント名」と書くとXのアイコンが出るよ（@以降はなくてもOK）</small><textarea class="names" rows="10"></textarea></label>
+      <div class="nums">
+        <label>押した人の持ち時間<input type="number" class="buzzerLimit" min="5">秒</label>
+        <label>押した人が答えた後<input type="number" class="extra" min="1">秒</label>
+        <label>押して正解<input type="number" class="ptBuzzer">点</label>
+        <label>押して不正解<input type="number" class="ptWrong">点</label>
+        <label>他の人が正解<input type="number" class="ptOther">点</label>
+      </div>
+      <button class="save">💾 保存</button>
+      <h3>得点の手動修正</h3><div class="scorelist"></div>
+      <button class="danger resetscores">全員の得点を0に戻す</button>
+    </details>`;
+  const $ = (s) => app.querySelector(s);
+  const main = $(".main-actions"), panel = $(".answers-panel");
+  let mainKey = "", panelKey = "", scoreKey = "", formLoaded = false, seeding = false;
+
+  const A = {
+    start: () => store.update({ "game/armed": true }),
+    stop: () => store.update({ "game/armed": false }),
+    close: () => store.update({ "game/closedAt": store.now() }),
+    revealBuzzer: () => store.update({ "game/reveal": 1 }),
+    correct: () => store.update({ "game/judged": "correct" }),
+    wrong: () => store.update({ "game/judged": "wrong", "game/reveal": 2 }),
+    revealAll: () => store.update({ "game/reveal": 2 }),
+    score: () => {
+      const g = game(), s = settings(), mk = marks(), m = {}, delta = {};
+      if (g.buzzer) delta[g.buzzer] = g.judged === "correct" ? s.ptBuzzer : s.ptWrong;
+      if (g.judged === "wrong") for (const id of Object.keys(mk)) if (mk[id] && id !== g.buzzer) delta[id] = s.ptOther;
+      for (const [id, d] of Object.entries(delta)) if (S.players?.[id]) m[`players/${id}/score`] = (S.players[id].score || 0) + d;
+      m["game/scored"] = true; m["game/lastDelta"] = delta;
+      store.update(m);
+    },
+    next: () => { const g = game(); store.set("game", { round: g.round + 1, view: "grid" }); },
+    view: () => store.update({ "game/view": game().view === "rank" ? "grid" : "rank" }),
+    qr: () => store.update({ "game/showQR": !game().showQR }),
+    redo: (btn) => twoTap(btn, () => {
+      store.update({
+        "game/buzzer": null, "game/buzzAt": null, "game/submittedAt": null, "game/closedAt": null,
+        "game/reveal": 0, "game/judged": null, "game/scored": null, "game/lastDelta": null, "game/armed": true,
+        [`answers/${rk()}`]: null, [`marks/${rk()}`]: null,
+      });
+    }, "もう一度タップで やり直す（回答も消えます）"),
+  };
+  app.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-a]");
+    if (b && A[b.dataset.a]) A[b.dataset.a](b);
+    const m = e.target.closest("[data-mark]");
+    if (m) { const id = m.dataset.mark; store.set(`marks/${rk()}/${id}`, marks()[id] ? null : true); }
+    const sc = e.target.closest("[data-score]");
+    if (sc) { const [id, d] = sc.dataset.score.split(":"); store.set(`players/${id}/score`, (S.players[id].score || 0) + Number(d)); }
+  });
+
+  $(".save").onclick = () => {
+    // 1行「名前 @Xのアカウント名」（@以降は省略可）
+    const rows = $(".names").value.split("\n").map((s) => s.trim()).filter(Boolean).map((line) => {
+      const mm = line.match(/^(.*?)\s*[@＠]([A-Za-z0-9_]{1,15})\s*$/);
+      return mm && mm[1] ? { name: mm[1], x: mm[2] } : { name: line, x: null };
+    });
+    const old = players(), m = {};
+    const used = new Set();
+    rows.forEach(({ name, x }, i) => {
+      const hit = old.find((p) => p.name === name && !used.has(p.id));
+      const id = hit ? hit.id : "p" + Math.random().toString(36).slice(2, 8);
+      used.add(id);
+      m[`players/${id}`] = { name, order: i, score: hit ? hit.score : 0, ...(x ? { x } : {}) };
+    });
+    for (const p of old) if (!used.has(p.id)) m[`players/${p.id}`] = null;
+    for (const k of Object.keys(DEF)) m[`settings/${k}`] = Number($("." + k).value);
+    store.update(m).then(() => flash($(".save"), "✓ 保存したよ"));
+  };
+  $(".resetscores").onclick = (e) => twoTap(e.currentTarget, () => {
+    const m = {}; for (const p of players()) m[`players/${p.id}/score`] = 0;
+    store.update(m);
+  }, "もう一度タップで全員0点に");
+
+  return {
+    render() {
+      const g = game(), t = timing(g), ps = players(), ans = answers(), mk = marks();
+      $(".round").textContent = `第 ${g.round} 問`;
+      $(".status").textContent = statusText(g, t);
+
+      // 参加者がまだ1人もいない部屋なら participants.txt（名前 @アカウント を1行ずつ）から自動で登録
+      if (!ps.length && !seeding && q.get("bus") !== "parent") {
+        seeding = true;
+        fetch("participants.txt").then((r) => (r.ok ? r.text() : "")).then((txt) => {
+          if (!txt.trim() || players().length) return;
+          $(".names").value = txt.trim();
+          $(".save").click();
+          formLoaded = false;
+        }).catch(() => {});
+      }
+      if (!formLoaded && S !== undefined) {
+        formLoaded = true;
+        $(".names").value = ps.map((p) => p.name + (p.x ? " @" + p.x : "")).join("\n");
+        const s = settings(); for (const k of Object.keys(DEF)) $("." + k).value = s[k];
+      }
+
+      // メインボタン（状態が変わった時だけ描き直す）
+      const bName = g.buzzer ? esc(nameOf(g.buzzer)) : "";
+      const answered = ps.filter((p) => ans[p.id]?.text?.trim()).length;
+      let html, key = [t.phase, g.reveal, g.judged, g.scored, g.buzzer].join("|");
+      if (g.scored) html = `<p class="hint">得点を加算しました</p><button class="big go" data-a="next">▶ 次の問題へ</button>`;
+      else if (g.judged === "correct") html = `<button class="big go" data-a="score">✅ 得点を加算</button>${g.reveal < 2 ? `<button class="mid" data-a="revealAll">（おまけ）全員の回答も見せる</button>` : ""}`;
+      else if (g.judged === "wrong") html = `<p class="hint">下の一覧で、合っている人をタップして ⭕ をつけてね</p><button class="big go" data-a="score">✅ 得点を加算</button>`;
+      else if (g.reveal === 1) html = `<div class="two"><button class="big ok" data-a="correct">⭕ 正解</button><button class="big ng" data-a="wrong">❌ 不正解</button></div>`;
+      else if (t.phase === "closed") html = `<button class="big go" data-a="revealBuzzer">🃏 ${bName} さんの回答をオープン</button>`;
+      else if (t.phase === "buzzer" || t.phase === "countdown") { html = `<p class="hint">⚡ ${bName} さんが押した！</p><p class="hint small">回答 <span class="cnt"></span></p><button class="mid" data-a="close">今すぐ締め切る</button>`; }
+      else if (t.phase === "armed") html = `<p class="hint">🔔 受付中… 読み上げてね</p><button class="mid" data-a="stop">受付を止める</button>`;
+      else html = `<button class="big go" data-a="start">▶ 読み上げ開始（早押し受付）</button>`;
+      if (key !== mainKey) { mainKey = key; main.innerHTML = html; }
+      const cnt = main.querySelector(".cnt"); if (cnt) cnt.textContent = `${answered} / ${ps.length} 人`;
+
+      // 回答の一覧
+      let pkey = "";
+      if (g.reveal >= 1) pkey = JSON.stringify([g.reveal, g.judged, g.buzzer, ans, mk]);
+      if (pkey !== panelKey) {
+        panelKey = pkey;
+        if (!pkey) panel.innerHTML = "";
+        else {
+          const b = `<div class="bans"><div class="lbl">${S.players?.[g.buzzer] ? avatar(S.players[g.buzzer], "mini") : ""}${bName} さん（押した人）</div><div class="txt">${esc(ans[g.buzzer]?.text?.trim() || "（無回答）")}</div></div>`;
+          const others = g.reveal >= 2 ? ps.filter((p) => p.id !== g.buzzer).map((p) => {
+            const txt = ans[p.id]?.text?.trim();
+            const can = g.judged === "wrong";
+            return `<button class="arow ${mk[p.id] ? "on" : ""}" ${can ? `data-mark="${p.id}"` : "disabled"}><span class="mk">${mk[p.id] ? "⭕" : "・"}</span><span class="an">${avatar(p, "mini")}${esc(p.name)}</span><span class="at">${esc(txt || "（無回答）")}</span></button>`;
+          }).join("") : "";
+          panel.innerHTML = b + others;
+        }
+      }
+
+      // 得点修正リスト
+      const skey = JSON.stringify(ps.map((p) => [p.id, p.name, p.score]));
+      if (skey !== scoreKey) {
+        scoreKey = skey;
+        $(".scorelist").innerHTML = ps.map((p) => `<div class="srow"><span>${esc(p.name)}</span><button data-score="${p.id}:-1">−1</button><b>${p.score}</b><button data-score="${p.id}:1">＋1</button></div>`).join("");
+      }
+    },
+  };
+}
+
+// ---------- プレイヤー ----------
+function Player() {
+  document.body.className = "player";
+  const PKEY = "xmasquiz-pid:" + room;
+  let pid = q.get("as") || localStorage.getItem(PKEY);
+  app.innerHTML = `
+    <div class="pbar"><span class="me"></span><span class="score"></span><button class="change">変更</button></div>
+    <div class="join hidden"><h2>あなたはだれ？</h2><div class="names"></div></div>
+    <div class="play hidden">
+      <div class="pstatus"></div>
+      <button class="buzz">押す！</button>
+      <div class="answerbox hidden">
+        <textarea placeholder="ここに回答を入力"></textarea>
+        <button class="submit">回答する</button>
+      </div>
+      <div class="result"></div>
+    </div>`;
+  const $ = (s) => app.querySelector(s);
+  const ta = $("textarea"), buzz = $(".buzz"), submit = $(".submit");
+  let namesKey = "", lastRound = null, lastBuzzer = null;
+
+  $(".change").onclick = () => { pid = null; localStorage.removeItem(PKEY); namesKey = ""; };
+  $(".names").onclick = (e) => {
+    const b = e.target.closest("[data-pid]");
+    if (b) { pid = b.dataset.pid; if (!q.get("as")) localStorage.setItem(PKEY, pid); }
+  };
+  buzz.onclick = async () => {
+    const ok = await store.txn("game", (g) => {
+      if (!g || !g.armed || g.buzzer) return;
+      g.buzzer = pid; g.buzzAt = store.now(); g.armed = false;
+      return g;
+    });
+    if (ok && navigator.vibrate) navigator.vibrate(200);
+  };
+  const canEdit = () => {
+    const g = game(), t = timing(g);
+    if (g.buzzer === pid) return t.phase === "buzzer" && !g.submittedAt;
+    return t.phase === "buzzer" || t.phase === "countdown";
+  };
+  ta.addEventListener("input", () => {
+    if (canEdit()) store.set(`answers/${rk()}/${pid}`, { text: ta.value });
+  });
+  submit.onclick = async () => {
+    if (!canEdit()) return;
+    await store.set(`answers/${rk()}/${pid}`, { text: ta.value });
+    await store.txn("game", (g) => {
+      if (!g || g.buzzer !== pid || g.submittedAt) return;
+      g.submittedAt = store.now();
+      return g;
+    });
+  };
+
+  return {
+    render() {
+      const ps = players();
+      const joined = pid && S.players?.[pid];
+      $(".join").classList.toggle("hidden", !!joined);
+      $(".play").classList.toggle("hidden", !joined);
+      $(".change").classList.toggle("hidden", !joined || !!q.get("as"));
+      if (!joined) {
+        $(".me").textContent = ""; delete $(".me").dataset.k;
+        $(".score").textContent = "";
+        const key = JSON.stringify(ps.map((p) => [p.id, p.name, p.x]));
+        if (key !== namesKey) {
+          namesKey = key;
+          $(".names").innerHTML = ps.length
+            ? ps.map((p) => `<button data-pid="${p.id}">${avatar(p)}<span>${esc(p.name)}</span></button>`).join("")
+            : `<p class="muted">まだ参加者が登録されていません</p>`;
+        }
+        return;
+      }
+      const me = S.players[pid];
+      const meKey = me.name + "|" + (me.x || "");
+      if ($(".me").dataset.k !== meKey) { $(".me").dataset.k = meKey; $(".me").innerHTML = avatar(me) + `<span>${esc(me.name)}</span>`; }
+      $(".score").textContent = `${me.score || 0} pt`;
+
+      const g = game(), t = timing(g), s = settings();
+      if (g.round !== lastRound || (!g.buzzer && lastBuzzer)) ta.value = "";
+      lastRound = g.round; lastBuzzer = g.buzzer;
+
+      const isMe = g.buzzer === pid;
+      buzz.classList.toggle("hidden", !!g.buzzer);
+      buzz.disabled = t.phase !== "armed";
+      $(".answerbox").classList.toggle("hidden", !g.buzzer);
+      const edit = canEdit();
+      ta.disabled = !edit;
+      submit.classList.toggle("hidden", !(isMe && edit));
+      if (!edit && g.buzzer) {
+        const saved = answers()[pid]?.text ?? "";
+        if (ta.value !== saved && document.activeElement !== ta) ta.value = saved;
+      }
+
+      let st;
+      if (g.reveal > 0) st = "スクリーンを見てね！";
+      else if (t.phase === "idle") st = "ななっちゃんの合図を待ってね";
+      else if (t.phase === "armed") st = "🔔 わかったら押す！";
+      else if (t.phase === "buzzer") st = isMe ? `⚡ あなたが押した！ 入力して「回答する」（あと ${sec(t.remain)} 秒）` : `⚡ ${nameOf(g.buzzer)} さんが押した！ あなたも回答を書いておこう`;
+      else if (t.phase === "countdown") st = isMe ? `回答を受け付けたよ（みんなはあと ${sec(t.remain)} 秒）` : `⏱ のこり ${sec(t.remain)} 秒！`;
+      else st = "締め切り！";
+      const pst = $(".pstatus");
+      pst.textContent = st;
+      pst.className = "pstatus " + t.phase + (t.phase === "countdown" && sec(t.remain) <= 3 ? " hurry" : "");
+
+      let res = "";
+      if (g.reveal > 0) {
+        const ok = isMe ? g.judged === "correct" : !!marks()[pid] && g.judged === "wrong";
+        if (ok) res = `⭕ 正解！${g.scored ? ` +${g.lastDelta?.[pid] ?? 0}` : ""}`;
+        else if (isMe && g.judged === "wrong") res = `❌ 残念…${g.scored && g.lastDelta?.[pid] ? ` ${g.lastDelta[pid]}` : ""}`;
+      }
+      $(".result").textContent = res;
+    },
+  };
+}
