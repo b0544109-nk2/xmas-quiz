@@ -1,4 +1,5 @@
-import { openStore } from "./store.js?v=6";
+import { openStore } from "./store.js?v=7";
+import { initStage } from "./stage.js?v=7";
 
 const q = new URLSearchParams(location.search);
 const room = (q.get("room") || "xmas").replace(/[^\w-]/g, "") || "xmas";
@@ -124,6 +125,7 @@ function escapeLine() {
 (async () => {
   escapeLine();
   store = await openStore(room);
+  initStage("quiz", room, role);
   const view = { screen: Screen, host: Host, player: Player }[role] || Landing;
   const v = view();
   if (store.mode === "local") {
