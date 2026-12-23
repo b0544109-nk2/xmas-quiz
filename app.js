@@ -10,7 +10,8 @@ let S = {};
 let store;
 
 // ---------- 状態の読み出し ----------
-const DEF = { buzzerLimit: 30, extra: 10, ptBuzzer: 3, ptOther: 1, ptWrong: 0 };
+const DEF = { buzzerLimit: 30, extra: 10, ptBuzzer: 3, ptOther: 1, ptWrong: 0,
+  others: 2 }; // others … 押した人が正解したとき、ほかの人に ptOther 点を 0:あげない 1:回答が合ってた人だけ 2:全員
 const settings = () => ({ ...DEF, ...(S.settings || {}) });
 const game = () => ({ round: 1, armed: false, reveal: 0, view: "grid", ...(S.game || {}) });
 const players = () =>
@@ -276,15 +277,17 @@ function Host() {
       <button data-a="qr">📷 参加用QRを出す/消す</button>
       <button data-a="redo">↩ 早押しをやり直す</button>
     </div>
-    <details class="settings"><summary>⚙ 設定・参加者・得点修正</summary>
+    <div class="rules"><h3>ルール <small>変えるとすぐ反映されるよ</small></h3>
+      <label>押して正解<span><input type="number" inputmode="numeric" data-rule="ptBuzzer">点</span></label>
+      <label>押して不正解<span><input type="text" inputmode="text" data-rule="ptWrong">点</span></label>
+      <label>ほかの人<span><input type="number" inputmode="numeric" data-rule="ptOther">点</span></label>
+      <label class="wide">押した人が正解したとき、ほかの人は
+        <select data-rule="others"><option value="2">全員もらえる</option><option value="1">回答が合ってた人だけもらえる</option><option value="0">もらえない</option></select></label>
+      <label>押した人の持ち時間<span><input type="number" inputmode="numeric" data-rule="buzzerLimit" data-min="5">秒</span></label>
+      <label>押した人が答えた後<span><input type="number" inputmode="numeric" data-rule="extra" data-min="1">秒</span></label>
+    </div>
+    <details class="settings"><summary>⚙ 参加者・得点修正</summary>
       <label>参加者（1行に1人・この順でパネルに並ぶ）<br><small>「名前 @Xのアカウント名」と書くとXのアイコンが出るよ（@以降はなくてもOK）</small><textarea class="names" rows="10"></textarea></label>
-      <div class="nums">
-        <label>押した人の持ち時間<input type="number" class="buzzerLimit" min="5">秒</label>
-        <label>押した人が答えた後<input type="number" class="extra" min="1">秒</label>
-        <label>押して正解<input type="number" class="ptBuzzer">点</label>
-        <label>押して不正解<input type="number" class="ptWrong">点</label>
-        <label>他の人が正解<input type="number" class="ptOther">点</label>
-      </div>
       <button class="save">💾 保存</button>
       <h3>得点の手動修正</h3><div class="scorelist"></div>
       <button class="danger resetscores">全員の得点を0に戻す</button>
@@ -298,13 +301,15 @@ function Host() {
     stop: () => store.update({ "game/armed": false }),
     close: () => store.update({ "game/closedAt": store.now() }),
     revealBuzzer: () => store.update({ "game/reveal": 1 }),
-    correct: () => store.update({ "game/judged": "correct" }),
+    correct: () => store.update({ "game/judged": "correct", ...(settings().others === 1 ? { "game/reveal": 2 } : {}) }),
     wrong: () => store.update({ "game/judged": "wrong", "game/reveal": 2 }),
     revealAll: () => store.update({ "game/reveal": 2 }),
     score: () => {
       const g = game(), s = settings(), mk = marks(), m = {}, delta = {};
       if (g.buzzer) delta[g.buzzer] = g.judged === "correct" ? s.ptBuzzer : s.ptWrong;
-      if (g.judged === "wrong") for (const id of Object.keys(mk)) if (mk[id] && id !== g.buzzer) delta[id] = s.ptOther;
+      const all = g.judged === "correct" && s.others === 2;
+      if (all) for (const p of players()) if (p.id !== g.buzzer && (p.x !== HOST_X || S.online?.[p.id])) delta[p.id] = s.ptOther;
+      if (g.judged === "wrong" || (g.judged === "correct" && s.others === 1)) for (const id of Object.keys(mk)) if (mk[id] && id !== g.buzzer) delta[id] = s.ptOther;
       for (const [id, d] of Object.entries(delta)) if (S.players?.[id]) m[`players/${id}/score`] = (S.players[id].score || 0) + d;
       m["game/scored"] = true; m["game/lastDelta"] = delta;
       store.update(m);
@@ -344,9 +349,15 @@ function Host() {
       m[`players/${id}`] = { name, order: i, score: hit ? hit.score : 0, ...(x ? { x } : {}) };
     });
     for (const p of old) if (!used.has(p.id)) m[`players/${p.id}`] = null;
-    for (const k of Object.keys(DEF)) m[`settings/${k}`] = Number($("." + k).value);
     store.update(m).then(() => flash($(".save"), "✓ 保存したよ"));
   };
+  // ルール：入力したらすぐ保存。空や数字でないときは元の値に戻す
+  $(".rules").addEventListener("change", (e) => {
+    const f = e.target.closest("[data-rule]"); if (!f) return;
+    const v = f.value.trim().normalize("NFKC").replace(/[−ー]/g, "-"), n = Math.round(Number(v)), k = f.dataset.rule;
+    if (v === "" || !Number.isFinite(n) || n < Number(f.dataset.min ?? -99)) { f.value = settings()[k]; return; }
+    f.value = n; store.set(`settings/${k}`, n);
+  });
   $(".resetscores").onclick = (e) => twoTap(e.currentTarget, () => {
     const m = {}; for (const p of players()) m[`players/${p.id}/score`] = 0;
     store.update(m);
@@ -379,15 +390,17 @@ function Host() {
       if (!formLoaded && S !== undefined) {
         formLoaded = true;
         $(".names").value = ps.map((p) => p.name + (p.x ? " @" + p.x : "")).join("\n");
-        const s = settings(); for (const k of Object.keys(DEF)) $("." + k).value = s[k];
       }
+      const s = settings();
+      for (const f of app.querySelectorAll("[data-rule]")) if (f !== document.activeElement && f.value !== String(s[f.dataset.rule])) f.value = s[f.dataset.rule];
 
       // メインボタン（状態が変わった時だけ描き直す）
       const bName = g.buzzer ? esc(nameOf(g.buzzer)) : "";
       const answered = ps.filter((p) => ans[p.id]?.text?.trim()).length;
-      let html, key = [t.phase, g.reveal, g.judged, g.scored, g.buzzer].join("|");
+      let html, key = [t.phase, g.reveal, g.judged, g.scored, g.buzzer, s.others, s.ptBuzzer, s.ptOther].join("|");
       if (g.scored) html = `<p class="hint">得点を加算しました</p><button class="big go" data-a="next">▶ 次の問題へ</button>`;
-      else if (g.judged === "correct") html = `<button class="big go" data-a="score">✅ 得点を加算</button>${g.reveal < 2 ? `<button class="mid" data-a="revealAll">（おまけ）全員の回答も見せる</button>` : ""}`;
+      else if (g.judged === "correct" && s.others === 1) html = `<p class="hint">下の一覧で、ほかに合っている人をタップして ⭕ をつけてね</p><button class="big go" data-a="score">✅ 得点を加算</button>`;
+      else if (g.judged === "correct") html = `<p class="hint small">${bName} さん ${s.ptBuzzer}点${s.others === 2 ? `、ほかの人は全員 ${s.ptOther}点` : ""}</p><button class="big go" data-a="score">✅ 得点を加算</button>${g.reveal < 2 ? `<button class="mid" data-a="revealAll">（おまけ）全員の回答も見せる</button>` : ""}`;
       else if (g.judged === "wrong") html = `<p class="hint">下の一覧で、合っている人をタップして ⭕ をつけてね</p><button class="big go" data-a="score">✅ 得点を加算</button>`;
       else if (g.reveal === 1) html = `<div class="two"><button class="big ok" data-a="correct">⭕ 正解</button><button class="big ng" data-a="wrong">❌ 不正解</button></div>`;
       else if (t.phase === "closed") html = `<button class="big go" data-a="revealBuzzer">🃏 ${bName} さんの回答をオープン</button>`;
@@ -399,7 +412,7 @@ function Host() {
 
       // 回答の一覧
       let pkey = "";
-      if (g.reveal >= 1) pkey = JSON.stringify([g.reveal, g.judged, g.buzzer, ans, mk]);
+      if (g.reveal >= 1) pkey = JSON.stringify([s.others, g.reveal, g.judged, g.scored, g.buzzer, ans, mk]);
       if (pkey !== panelKey) {
         panelKey = pkey;
         if (!pkey) panel.innerHTML = "";
@@ -407,7 +420,7 @@ function Host() {
           const b = `<div class="bans"><div class="lbl">${S.players?.[g.buzzer] ? avatar(S.players[g.buzzer], "mini") : ""}${bName} さん（押した人）</div><div class="txt">${esc(ans[g.buzzer]?.text?.trim() || "（無回答）")}</div></div>`;
           const others = g.reveal >= 2 ? ps.filter((p) => p.id !== g.buzzer).map((p) => {
             const txt = ans[p.id]?.text?.trim();
-            const can = g.judged === "wrong";
+            const can = !g.scored && (g.judged === "wrong" || (g.judged === "correct" && s.others === 1));
             return `<button class="arow ${mk[p.id] ? "on" : ""}" ${can ? `data-mark="${p.id}"` : "disabled"}><span class="mk">${mk[p.id] ? "⭕" : "・"}</span><span class="an">${avatar(p, "mini")}${esc(p.name)}</span><span class="at">${esc(txt || "（無回答）")}</span></button>`;
           }).join("") : "";
           panel.innerHTML = b + others;
