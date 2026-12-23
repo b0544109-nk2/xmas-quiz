@@ -142,6 +142,7 @@ function Landing() {
   const base = `${location.pathname}?room=${room}`;
   app.innerHTML = `
     <h1>🎄 クリスマス会 早押しクイズ</h1>
+    <div class="hashtag">#ゆるクリパ2026</div>
     <p class="muted">部屋: <b>${esc(room)}</b></p>
     <a class="bigbtn" href="${base}&role=screen">📺 スクリーン（みんなで見る画面）</a>
     <a class="bigbtn" href="${base}&role=host">🎤 司会（ななっちゃん用）</a>
@@ -154,7 +155,7 @@ function Landing() {
 function Screen() {
   document.body.className = "screen";
   app.innerHTML = `
-    <header><div class="title">🎄 あらすじクイズ</div><div class="round"></div></header>
+    <header><div class="title">🎄 あらすじクイズ</div><div class="hashtag">#ゆるクリパ2026</div><div class="round"></div></header>
     <div class="status"></div>
     <main><div class="grid"></div><div class="rank hidden"></div></main>
     <div class="qr hidden"><div class="qrbox"></div><p>スマホで読み取って参加！</p><p class="url"></p></div>

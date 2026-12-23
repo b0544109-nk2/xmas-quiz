@@ -200,3 +200,8 @@ button { font: inherit; cursor: pointer; border: 0; }
 .arow .an { display: flex; align-items: center; }
 .bans .lbl { display: flex; align-items: center; }
 .settings small { color: var(--muted); }
+
+/* ハッシュタグ */
+.hashtag { font-weight:800; color:#fff; opacity:.9; letter-spacing:.02em; }
+.screen .hashtag { font-size:3vh; color:var(--gold); }
+.player .hashtag, .landing .hashtag { font-size:14px; color:var(--muted); margin:-2px 0 8px; }
