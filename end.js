@@ -25,13 +25,14 @@ export function loadIcon(p) {
 }
 export function rr(c, x, y, w, h, r) { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
 
-// 参加者ひとり分の成績カード（1080×1080 の画像）
+// 参加者ひとり分の成績カード。全員の順位を2列で載せるので、人数に合わせて縦に伸びる
 export async function buildCard(me, rows, hueOf) {
-  const W = 1080, cv = document.createElement("canvas"); cv.width = cv.height = W;
+  const W = 1080, half = Math.ceil(rows.length / 2), RH = 62, H = 800 + half * RH + 110;
+  const cv = document.createElement("canvas"); cv.width = W; cv.height = H;
   const c = cv.getContext("2d"), F = '"M PLUS Rounded 1c","Hiragino Maru Gothic ProN",sans-serif';
   const font = (px) => { c.font = `800 ${px}px ${F}`; };
   try { await Promise.race([document.fonts.load('800 60px "M PLUS Rounded 1c"', "結果発表優勝位点全人中" + rows.map((r) => r.name).join("")), new Promise((r) => setTimeout(r, 3000))]); } catch {}
-  const top = rows.slice(0, 3), icons = new Map(await Promise.all([me, ...top].map(async (p) => [p.id, await loadIcon(p)])));
+  const icons = new Map(await Promise.all(rows.map(async (p) => [p.id, await loadIcon(p)])));
   const face = (p, x, y, r, line) => {
     const im = icons.get(p.id);
     c.save(); c.beginPath(); c.arc(x, y, r, 0, 7); c.clip();
@@ -41,8 +42,8 @@ export async function buildCard(me, rows, hueOf) {
   };
   const text = (s, x, y, px, color, align = "center", max) => { font(px); c.textAlign = align; c.textBaseline = "middle"; c.fillStyle = color; c.fillText(s, x, y, max); };
 
-  const g = c.createLinearGradient(0, 0, 0, W); g.addColorStop(0, "#1c4a33"); g.addColorStop(1, "#0b2016"); c.fillStyle = g; c.fillRect(0, 0, W, W);
-  c.lineWidth = 10; c.strokeStyle = "#f2c14e"; rr(c, 40, 40, W - 80, W - 80, 48); c.stroke();
+  const g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, "#1c4a33"); g.addColorStop(1, "#0b2016"); c.fillStyle = g; c.fillRect(0, 0, W, H);
+  c.lineWidth = 10; c.strokeStyle = "#f2c14e"; rr(c, 40, 40, W - 80, H - 80, 48); c.stroke();
   text(TAG, W / 2, 100, 32, "#9fbfae");
   text("あらすじクイズ 結果発表！", W / 2, 164, 60, "#fff");
   face(me, W / 2, 340, 118, 10);
@@ -51,12 +52,14 @@ export async function buildCard(me, rows, hueOf) {
   const win = me.rank === 1 && me.score > 0;
   text(`${medalOf(me.rank)} ${win ? "優勝" : me.rank + "位"}`, W / 2, 648, 116, win ? "#f2c14e" : "#fff");
   text(`${me.score}点　全${rows.length}人中`, W / 2, 742, 34, "#9fbfae");
-  top.forEach((p, i) => {
-    const y = 818 + i * 66;
-    if (p.id === me.id) { rr(c, 190, y - 31, W - 380, 62, 20); c.fillStyle = "#f2c14e33"; c.fill(); }
-    text(medalOf(p.rank), 236, y, 36, "#fff"); face(p, 306, y, 24, 3);
-    text(p.name, 350, y, 34, "#fff", "left", 380); text(`${p.score}点`, 860, y, 34, "#fff", "right");
+  const CW = 450;
+  rows.forEach((p, i) => {
+    const x = i < half ? 80 : W - 80 - CW, y = 800 + (i % half) * RH + RH / 2, mine = p.id === me.id;
+    rr(c, x, y - 28, CW, 56, 16); c.fillStyle = mine ? "#f2c14e" : "#0004"; c.fill();
+    const color = mine ? "#1d1d1d" : "#fff", medal = p.rank <= 3 && p.score > 0;
+    text(medal ? medalOf(p.rank) : String(p.rank), x + 36, y, medal ? 34 : 28, color); face(p, x + 88, y, 21, 3);
+    text(p.name, x + 122, y, 28, color, "left", 215); text(`${p.score}点`, x + CW - 18, y, 28, color, "right");
   });
-  text("2026.12.23", W / 2, 1010, 26, "#9fbfae");
+  text("2026.12.23", W / 2, H - 78, 26, "#9fbfae");
   return cv.toDataURL("image/png");
 }

@@ -1,7 +1,7 @@
 import { openStore } from "./store.js?v=7";
 import { initStage } from "./stage.js?v=12";
-import { DRUM_MS, TAG, buildCard, medalOf, ranking, shareText, winnersOf } from "./end.js?v=16";
-import { buildShot } from "./shot.js?v=16";
+import { DRUM_MS, TAG, buildCard, medalOf, ranking, shareText, winnersOf } from "./end.js?v=17";
+import { buildShot } from "./shot.js?v=17";
 
 const q = new URLSearchParams(location.search);
 const room = (q.get("room") || "xmas").replace(/[^\w-]/g, "") || "xmas";

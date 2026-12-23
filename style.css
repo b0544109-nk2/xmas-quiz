@@ -234,7 +234,7 @@ button { font: inherit; cursor: pointer; border: 0; }
 .endlabel { margin-top: 2vh; font-size: 9vh; font-weight: 800; color: var(--gold); line-height: 1.1; }
 .endlabel span { font-size: .5em; color: #fff; margin-left: .5em; }
 .endrank { display: grid; gap: .6vh; align-content: center; }
-.endrank > div { --h: min(6.4vh, calc(86vh / var(--n))); height: var(--h); display: flex; align-items: center; gap: 1vw; padding: 0 1.4vw; border-radius: 1.2vh; background: #0004; font-size: calc(var(--h) * .5); font-weight: 800; }
+.endrank > div { --h: min(6.4vh, calc(91vh / var(--n) - .6vh)); height: var(--h); display: flex; align-items: center; gap: 1vw; padding: 0 1.4vw; border-radius: 1.2vh; background: #0004; font-size: calc(var(--h) * .5); font-weight: 800; }
 .endrank > div.first { background: var(--gold); color: var(--ink); }
 .endrank i { font-style: normal; width: 1.6em; text-align: center; }
 .endrank .av { width: 1.5em; height: 1.5em; flex: none; }
@@ -293,3 +293,10 @@ html:has(body.replay) { height: 100%; overflow: hidden; }
 .shotbox { position: relative; width: 0; height: 0; }
 .shotbox iframe { position: absolute; left: 0; top: 0; }
 .tile .ans { height: auto; line-height: 1.25; }
+
+@media (orientation: portrait) {
+  .end { grid-template-columns: 1fr; align-content: center; }
+  .endfaces { --d: 20vh; } .endfaces.n2 { --d: 16vh; } .endfaces.n3 { --d: 12vh; } .endfaces.n4 { --d: 8vh; }
+  .endwin h2 { font-size: 4vh; } .endlabel { font-size: 5vh; } .endwait { font-size: 6vh; }
+  .endrank > div { --h: min(5vh, calc(48vh / var(--n) - .6vh)); }
+}

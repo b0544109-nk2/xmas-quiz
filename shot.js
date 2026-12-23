@@ -1,5 +1,5 @@
 // 1問ぶんの「全員オープン」画面を、スクリーンと同じ並びで 1920×1080 の画像にする
-import { TAG, loadIcon, rr } from "./end.js?v=16";
+import { TAG, loadIcon, rr } from "./end.js?v=17";
 
 export async function buildShot({ n, status, judged, tiles, hueOf }) {
   const W = 1920, H = 1080, M = 39, G = 13;
