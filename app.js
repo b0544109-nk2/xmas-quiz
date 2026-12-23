@@ -136,6 +136,22 @@ function escapeLine() {
   setInterval(() => loaded && v.render(), 200);
 })();
 
+// ---------- 参加状況（司会画面だけに出す） ----------
+// 参加者のスマホが、名前を選んでいる間 BEAT_MS ごとに online/<id> に時刻を書く。
+const BEAT_MS = 10000, ALIVE_MS = 25000, OLD_MS = 6 * 3600 * 1000; // OLD より古い記録は前回のテストとみなす
+const HOST_X = "nanatsu_escape"; // 司会のななっちゃん。プレイヤーとして入ったときだけ人数に数える
+function attendance() {
+  const now = store.now(), on = [], away = [], yet = [];
+  for (const p of players()) {
+    const t = S.online?.[p.id];
+    if (t && now - t < ALIVE_MS) on.push(p);
+    else if (p.x === HOST_X) continue;
+    else if (t && now - t < OLD_MS) away.push(p);
+    else yet.push(p);
+  }
+  return { on, away, yet, total: on.length + away.length + yet.length };
+}
+
 // ---------- トップ ----------
 function Landing() {
   document.body.className = "landing";
@@ -245,6 +261,7 @@ function Host() {
   document.body.className = "host";
   app.innerHTML = `
     <div class="hostbar"><span class="round"></span><span class="status"></span></div>
+    <div class="attend"></div>
     <div class="main-actions"></div>
     <div class="answers-panel"></div>
     <div class="sub-actions">
@@ -267,7 +284,7 @@ function Host() {
     </details>`;
   const $ = (s) => app.querySelector(s);
   const main = $(".main-actions"), panel = $(".answers-panel");
-  let mainKey = "", panelKey = "", scoreKey = "", formLoaded = false, seeding = false;
+  let mainKey = "", panelKey = "", scoreKey = "", attendKey = "", formLoaded = false, seeding = false;
 
   const A = {
     start: () => store.update({ "game/armed": true }),
@@ -333,6 +350,14 @@ function Host() {
       const g = game(), t = timing(g), ps = players(), ans = answers(), mk = marks();
       $(".round").textContent = `第 ${g.round} 問`;
       $(".status").textContent = statusText(g, t);
+
+      // 参加状況
+      const at = attendance(), names = (l) => l.map((p) => esc(p.name)).join("、");
+      const ahtml = `<b>📱 参加中 ${at.on.length} / ${at.total}人</b>` +
+        (at.yet.length ? `<div>まだ：${names(at.yet)}</div>` : "") +
+        (at.away.length ? `<div>画面を閉じてる：${names(at.away)}</div>` : "") +
+        (at.total && at.on.length === at.total ? `<div>全員そろったよ</div>` : "");
+      if (ahtml !== attendKey) { attendKey = ahtml; $(".attend").innerHTML = ahtml; }
 
       // 参加者がまだ1人もいない部屋なら participants.txt（名前 @アカウント を1行ずつ）から自動で登録
       if (!ps.length && !seeding && q.get("bus") !== "parent") {
@@ -411,9 +436,9 @@ function Player() {
     </div>`;
   const $ = (s) => app.querySelector(s);
   const ta = $("textarea"), buzz = $(".buzz"), submit = $(".submit");
-  let namesKey = "", lastRound = null, lastBuzzer = null;
+  let namesKey = "", lastRound = null, lastBuzzer = null, beatAt = 0;
 
-  $(".change").onclick = () => { pid = null; localStorage.removeItem(PKEY); namesKey = ""; };
+  $(".change").onclick = () => { store.set(`online/${pid}`, null); beatAt = 0; pid = null; localStorage.removeItem(PKEY); namesKey = ""; };
   $(".names").onclick = (e) => {
     const b = e.target.closest("[data-pid]");
     if (b) { pid = b.dataset.pid; if (!q.get("as")) localStorage.setItem(PKEY, pid); }
@@ -448,6 +473,7 @@ function Player() {
     render() {
       const ps = players();
       const joined = pid && S.players?.[pid];
+      if (joined && !document.hidden && Date.now() - beatAt > BEAT_MS) { beatAt = Date.now(); store.set(`online/${pid}`, store.now()); }
       $(".join").classList.toggle("hidden", !!joined);
       $(".play").classList.toggle("hidden", !joined);
       $(".change").classList.toggle("hidden", !joined || !!q.get("as"));

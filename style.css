@@ -205,3 +205,7 @@ button { font: inherit; cursor: pointer; border: 0; }
 .hashtag { font-weight:800; color:#fff; opacity:.9; letter-spacing:.02em; }
 .screen .hashtag { font-size:3vh; color:var(--gold); }
 .player .hashtag, .landing .hashtag { font-size:14px; color:var(--muted); margin:-2px 0 8px; }
+
+/* 司会画面の参加状況 */
+.attend { margin: 10px 0; padding: 10px 14px; border-radius: 12px; background: #0004; font-size: 14px; line-height: 1.6; color: var(--muted); }
+.attend b { font-size: 17px; color: #fff; }
