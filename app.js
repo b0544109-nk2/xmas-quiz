@@ -129,8 +129,8 @@ function escapeLine() {
 (async () => {
   escapeLine();
   store = await openStore(room);
-  initStage("quiz", room, role);
-  const view = { screen: Screen, host: Host, player: Player }[role] || Landing;
+  if (role !== "log") initStage("quiz", room, role);
+  const view = { screen: Screen, host: Host, player: Player, log: Log }[role] || Landing;
   const v = view();
   if (store.mode === "local") {
     document.body.appendChild(el(`<div class="localbadge">ローカルモード（このPC内だけ）</div>`));
@@ -180,8 +180,37 @@ function Landing() {
     <a class="bigbtn" href="${base}&role=screen">📺 スクリーン（みんなで見る画面）</a>
     <a class="bigbtn" href="${base}&role=host">🎤 司会（ななっちゃん用）</a>
     <a class="bigbtn" href="${base}&role=player">📱 プレイヤー（参加者のスマホ）</a>
+    <a class="bigbtn" href="${logUrl()}">📸 問題ごとの記録</a>
     <a class="bigbtn ghost" href="demo.html?room=demo">🧪 デモ（全部の画面を1枚で試す）</a>`;
   return { render() {} };
+}
+
+// ---------- 問題ごとの記録（あとからスクショ用） ----------
+const logUrl = () => `${location.pathname}?room=${room}&role=log`;
+function Log() {
+  document.body.className = "log";
+  let key = null;
+  return {
+    render() {
+      const g = game(), ps = players(), cards = [];
+      // いまの問題は、得点を加算するまで出さない（回答のネタバレ防止）
+      for (let n = 1; n <= g.round; n++) {
+        const k = "r" + n, ans = S.answers?.[k] || {}, mk = S.marks?.[k] || {};
+        if (n === g.round && !g.scored) continue;
+        const h = S.history?.[k] || (n === g.round ? { buzzer: g.buzzer, judged: g.judged, delta: g.lastDelta } : null);
+        if (!h && !Object.keys(ans).length) continue;
+        const list = ps.filter((p) => p.x !== HOST_X || ans[p.id] || h?.buzzer === p.id).sort((a, b) => (b.id === h?.buzzer) - (a.id === h?.buzzer));
+        cards.push(`<section><header><b>第 ${n} 問</b><small>${TAG}</small></header>
+          ${h?.buzzer ? `<p>⚡ ${esc(nameOf(h.buzzer))} さんが早押し → ${h.judged === "correct" ? "⭕ 正解" : "❌ 不正解"}</p>` : ""}
+          <div class="lgrid">${list.map((p) => {
+            const d = h?.delta?.[p.id], buz = h?.buzzer === p.id, ok = buz ? h.judged === "correct" : !!mk[p.id];
+            return `<div class="${ok ? "ok" : ""}${buz ? " buz" : ""}">${avatar(p, "mini")}<span><i>${esc(p.name)}${d ? `<em>${d > 0 ? "+" : ""}${d}</em>` : ""}</i>${esc(ans[p.id]?.text?.trim() || "（無回答）")}</span></div>`;
+          }).join("")}</div></section>`);
+      }
+      const html = cards.join("") || `<p class="none">まだ終わった問題がないよ</p>`;
+      if (html !== key) { key = html; app.innerHTML = html; }
+    },
+  };
 }
 
 // ---------- スクリーン ----------
@@ -320,6 +349,7 @@ function Host() {
       <label>押した人の持ち時間<span><input type="number" inputmode="numeric" data-rule="buzzerLimit" data-min="5">秒</span></label>
       <label>押した人が答えた後<span><input type="number" inputmode="numeric" data-rule="extra" data-min="1">秒</span></label>
     </div>
+    <a class="loglink" target="_blank" href="${logUrl()}">📸 問題ごとの記録を見る</a>
     <details class="settings"><summary>⚙ 参加者・得点修正</summary>
       <label>参加者（1行に1人・この順でパネルに並ぶ）<br><small>「名前 @Xのアカウント名」と書くとXのアイコンが出るよ（@以降はなくてもOK）</small><textarea class="names" rows="10"></textarea></label>
       <button class="save">💾 保存</button>
@@ -346,6 +376,7 @@ function Host() {
       if (g.judged === "wrong" || (g.judged === "correct" && s.others === 1)) for (const id of Object.keys(mk)) if (mk[id] && id !== g.buzzer) delta[id] = s.ptOther;
       for (const [id, d] of Object.entries(delta)) if (S.players?.[id]) m[`players/${id}/score`] = (S.players[id].score || 0) + d;
       m["game/scored"] = true; m["game/lastDelta"] = delta;
+      m[`history/${rk()}`] = { buzzer: g.buzzer || null, judged: g.judged || null, delta }; // あとで「問題ごとの記録」で見る
       store.update(m);
     },
     next: () => { const g = game(); store.set("game", { round: g.round + 1, view: "grid" }); },
@@ -358,7 +389,7 @@ function Host() {
       store.update({
         "game/buzzer": null, "game/buzzAt": null, "game/submittedAt": null, "game/closedAt": null,
         "game/reveal": 0, "game/judged": null, "game/scored": null, "game/lastDelta": null, "game/armed": true,
-        [`answers/${rk()}`]: null, [`marks/${rk()}`]: null,
+        [`answers/${rk()}`]: null, [`marks/${rk()}`]: null, [`history/${rk()}`]: null,
       });
     }, "もう一度タップで やり直す（回答も消えます）"),
   };
@@ -513,7 +544,7 @@ function Player() {
       cardBox.innerHTML = `<img src="${url}" alt="${esc(shareText(me))}">
         <div class="cardbtns"><a href="${url}" download="yuru-xmas-2026.png">画像を保存</a><button data-c="share">LINEなどで送る</button>
         <a class="x" target="_blank" rel="noopener" href="https://twitter.com/intent/tweet?text=${encodeURIComponent(shareText(me))}">𝕏 に投稿</a></div>
-        <p>𝕏 には、先に画像を保存してから添付してね。<br>保存できないときは、画像を長押し。</p>`;
+        <p>𝕏 には、先に画像を保存してから添付してね。<br>保存できないときは、画像を長押し。</p><a class="loglink" target="_blank" href="${logUrl()}">📸 問題ごとの記録を見る</a>`;
       cardBox.querySelector("[data-c=share]").onclick = async () => {
         try {
           const f = new File([await (await fetch(url)).blob()], "yuru-xmas-2026.png", { type: "image/png" });

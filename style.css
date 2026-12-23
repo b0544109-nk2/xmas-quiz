@@ -253,3 +253,19 @@ button { font: inherit; cursor: pointer; border: 0; }
 .cardbtns a, .cardbtns button { padding: 14px 6px; border-radius: 12px; background: var(--card); color: var(--ink); font-weight: 800; font-size: 15px; text-decoration: none; }
 .cardbtns .x { grid-column: 1 / -1; background: #000; color: #fff; }
 .endcard p:not(.cardwait) { font-size: 12px; color: var(--muted); }
+
+/* ---------- 問題ごとの記録 ---------- */
+.loglink { display: block; margin: 12px 0; padding: 12px; border-radius: 12px; background: #ffffff14; color: #fff; text-align: center; font-weight: 800; text-decoration: none; }
+.log #app { max-width: 760px; margin: 0 auto; padding: 12px; display: grid; gap: 28px; }
+.log section { background: var(--bg2); border: 3px solid var(--gold); border-radius: 16px; padding: 12px; }
+.log header { display: flex; justify-content: space-between; align-items: baseline; }
+.log header b { font-size: 22px; } .log header small { color: var(--gold); font-weight: 800; }
+.log section > p { margin: 6px 0 10px; font-weight: 800; }
+.lgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.lgrid > div { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 6px 8px; border-radius: 10px; background: var(--card); color: var(--ink); font-size: 14px; font-weight: 800; }
+.lgrid > div.ok { background: #bff0d3; } .lgrid > div.buz { outline: 3px solid var(--gold); }
+.lgrid .av { width: 30px; height: 30px; margin: 0; flex: none; }
+.lgrid span:not(.av) { min-width: 0; overflow-wrap: anywhere; line-height: 1.3; }
+.lgrid i { display: block; font-style: normal; font-size: 11px; color: #666; }
+.lgrid em { font-style: normal; color: var(--red); margin-left: 5px; }
+.log .none { text-align: center; margin-top: 80px; }
