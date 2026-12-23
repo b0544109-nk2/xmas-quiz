@@ -219,3 +219,37 @@ button { font: inherit; cursor: pointer; border: 0; }
 .rules input, .rules select { font: inherit; font-size: 16px; font-weight: 800; padding: 8px; border-radius: 8px; border: 0; background: var(--card); color: var(--ink); }
 .rules input { width: 72px; text-align: center; margin-right: 6px; }
 .rules select { width: 100%; margin-top: 4px; }
+
+/* ---------- 終了画面 ---------- */
+.end { position: fixed; inset: 0; z-index: 20; display: grid; grid-template-columns: 1.25fr 1fr; gap: 3vw; align-items: center; padding: 4vh 4vw; overflow: hidden;
+  background: radial-gradient(ellipse at 30% 40%, #24593f, var(--bg) 70%); }
+.endwait { grid-column: 1 / -1; text-align: center; font-size: 13vh; font-weight: 800; }
+.endwait small, .endwin small { display: block; font-size: 3vh; font-weight: 800; color: var(--muted); }
+.endwin { text-align: center; }
+.endwin h2 { margin: 0 0 2vh; font-size: 7vh; line-height: 1.2; }
+.endfaces { display: flex; flex-wrap: wrap; justify-content: center; gap: 2vh 2vw; --d: 34vh; }
+.endfaces.n2 { --d: 25vh; } .endfaces.n3 { --d: 18vh; } .endfaces.n4 { --d: 13vh; }
+.endfaces .av { display: flex; width: var(--d); height: var(--d); font-size: calc(var(--d) * .45); margin: 0 auto; border: 1vh solid var(--gold); }
+.endfaces b { display: inline-block; margin-top: 1.5vh; padding: .2em .8em; border-radius: 99px; background: var(--card); color: var(--ink); font-size: calc(var(--d) * .1 + 2vh); }
+.endlabel { margin-top: 2vh; font-size: 9vh; font-weight: 800; color: var(--gold); line-height: 1.1; }
+.endlabel span { font-size: .5em; color: #fff; margin-left: .5em; }
+.endrank { display: grid; gap: .6vh; align-content: center; }
+.endrank > div { --h: min(6.4vh, calc(86vh / var(--n))); height: var(--h); display: flex; align-items: center; gap: 1vw; padding: 0 1.4vw; border-radius: 1.2vh; background: #0004; font-size: calc(var(--h) * .5); font-weight: 800; }
+.endrank > div.first { background: var(--gold); color: var(--ink); }
+.endrank i { font-style: normal; width: 1.6em; text-align: center; }
+.endrank .av { width: 1.5em; height: 1.5em; flex: none; }
+.endrank span:not(.av) { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.endwin.pop .endfaces { animation: endpop .7s cubic-bezier(.3, 1.6, .5, 1); }
+@keyframes endpop { from { transform: scale(.2); opacity: 0; } }
+.confetti { position: absolute; inset: 0; pointer-events: none; }
+.confetti i { position: absolute; top: -4vh; width: 1.2vh; height: 2vh; animation: fall linear infinite both; }
+@keyframes fall { to { transform: translateY(110vh) rotate(720deg); } }
+@media (prefers-reduced-motion: reduce) { .confetti { display: none; } .endwin.pop .endfaces { animation: none; } }
+.sub-actions .endbtn { background: var(--red); font-weight: 800; }
+.endcard { text-align: center; padding: 8px 0 24px; }
+.endcard img { width: 100%; max-width: 480px; border-radius: 16px; display: block; margin: 0 auto; }
+.cardwait { font-size: 24px; font-weight: 800; margin: 80px 0; }
+.cardbtns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 14px auto 8px; max-width: 480px; }
+.cardbtns a, .cardbtns button { padding: 14px 6px; border-radius: 12px; background: var(--card); color: var(--ink); font-weight: 800; font-size: 15px; text-decoration: none; }
+.cardbtns .x { grid-column: 1 / -1; background: #000; color: #fff; }
+.endcard p:not(.cardwait) { font-size: 12px; color: var(--muted); }
