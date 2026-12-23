@@ -1,5 +1,5 @@
 import { openStore } from "./store.js?v=7";
-import { initStage } from "./stage.js?v=7";
+import { initStage } from "./stage.js?v=12";
 
 const q = new URLSearchParams(location.search);
 const room = (q.get("room") || "xmas").replace(/[^\w-]/g, "") || "xmas";
