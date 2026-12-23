@@ -269,3 +269,17 @@ button { font: inherit; cursor: pointer; border: 0; }
 .lgrid i { display: block; font-style: normal; font-size: 11px; color: #666; }
 .lgrid em { font-style: normal; color: var(--red); margin-left: 5px; }
 .log .none { text-align: center; margin-top: 80px; }
+
+/* スクリーンと同じ表示の再現 */
+body.replay #app { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.shotbox { overflow: hidden; flex: none; cursor: pointer; }
+.shotbox iframe { width: 1280px; height: 720px; border: 0; transform-origin: 0 0; pointer-events: none; display: block; }
+.replay nav { display: flex; align-items: center; justify-content: center; gap: 14px; margin: 14px 0 4px; }
+.replay nav button { padding: 12px 18px; border-radius: 12px; background: var(--card); color: var(--ink); font-weight: 800; }
+.replay nav button:disabled { opacity: .3; }
+.replay p { margin: 4px 12px; font-size: 12px; color: var(--muted); text-align: center; }
+.replay.clean nav, .replay.clean p { visibility: hidden; }
+@media (orientation: landscape) {
+  .replay nav { position: fixed; bottom: 8px; left: 50%; transform: translateX(-50%); margin: 0; padding: 8px 14px; border-radius: 16px; background: #000c; white-space: nowrap; }
+  .replay p { display: none; }
+}

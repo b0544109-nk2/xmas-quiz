@@ -129,14 +129,19 @@ function escapeLine() {
 (async () => {
   escapeLine();
   store = await openStore(room);
-  if (role !== "log") initStage("quiz", room, role);
-  const view = { screen: Screen, host: Host, player: Player, log: Log }[role] || Landing;
+  if (!["log", "replay", "shot"].includes(role)) initStage("quiz", room, role);
+  const view = { screen: Screen, host: Host, player: Player, log: Log, replay: Replay, shot: Screen }[role] || Landing;
   const v = view();
-  if (store.mode === "local") {
+  if (role === "shot") {
+    let raw = {};
+    store.subscribe((s) => (raw = s));
+    window.addEventListener("hashchange", () => { S = pastState(raw); });
+  }
+  if (store.mode === "local" && role !== "shot") {
     document.body.appendChild(el(`<div class="localbadge">ローカルモード（このPC内だけ）</div>`));
   }
   let loaded = false;
-  store.subscribe((s) => { S = s; loaded = true; v.render(); });
+  store.subscribe((s) => { S = role === "shot" ? pastState(s) : s; loaded = true; v.render(); });
   setInterval(() => loaded && v.render(), 200);
 })();
 
@@ -186,6 +191,46 @@ function Landing() {
 }
 
 // ---------- 問題ごとの記録（あとからスクショ用） ----------
+// 終わった問題の番号。いまの問題は、得点を加算するまで入れない（回答のネタバレ防止）
+function doneRounds(st) {
+  const g = { round: 1, ...(st.game || {}) }, out = [];
+  for (let n = 1; n <= g.round; n++) {
+    if (n === g.round && !g.scored) continue;
+    if (st.history?.["r" + n] || Object.keys(st.answers?.["r" + n] || {}).length) out.push(n);
+  }
+  return out;
+}
+// 終わった問題を「全員オープン」の状態に戻したデータ。これをスクリーンの画面にそのまま渡す（保存データは変えない）
+function pastState(st) {
+  const n = Number(location.hash.slice(1)) || 1, g = st.game || {};
+  if (!doneRounds(st).includes(n)) return { players: st.players, game: { round: n, qrMode: "off" } };
+  const h = st.history?.["r" + n] || (n === (g.round || 1) ? { buzzer: g.buzzer, judged: g.judged, delta: g.lastDelta } : {});
+  return { ...st, game: { round: n, qrMode: "off", reveal: 2, scored: true, buzzer: h.buzzer || null, judged: h.judged || null, lastDelta: h.delta || {}, buzzAt: 1, submittedAt: 1, closedAt: 1 } };
+}
+// スクリーンと同じ画面（1280×720）を、端末の幅に合わせて縮めて見せる
+function Replay() {
+  document.body.className = "replay";
+  app.innerHTML = `<div class="shotbox"><iframe title="スクリーン" src="${location.pathname}?room=${room}&role=shot${location.hash || "#1"}"></iframe></div>
+    <nav><button data-d="-1">◀ 前</button><b></b><button data-d="1">次 ▶</button></nav><p>画面をタップすると、下のボタンが消えてスクショしやすくなるよ</p>`;
+  const box = app.querySelector(".shotbox"), fr = app.querySelector("iframe"), label = app.querySelector("nav b");
+  let n = Number(location.hash.slice(1)) || 1;
+  const go = (m) => { n = m; history.replaceState(null, "", "#" + n); fr.contentWindow.location.hash = n; render(); };
+  const fit = () => { const k = Math.min(innerWidth / 1280, innerHeight / 720); fr.style.transform = `scale(${k})`; box.style.width = 1280 * k + "px"; box.style.height = 720 * k + "px"; };
+  const render = () => {
+    const ds = doneRounds(S), i = ds.indexOf(n);
+    if (ds.length && i < 0) return go(ds[0]);
+    label.textContent = ds.length ? `第 ${n} 問（${i + 1} / ${ds.length}）` : "まだ終わった問題がないよ";
+    app.querySelector("[data-d='-1']").disabled = i <= 0;
+    app.querySelector("[data-d='1']").disabled = i < 0 || i >= ds.length - 1;
+  };
+  const move = (d) => { const ds = doneRounds(S), m = ds[ds.indexOf(n) + d]; if (m) go(m); };
+  box.onclick = () => document.body.classList.toggle("clean");
+  app.querySelector("nav").onclick = (e) => { const b = e.target.closest("[data-d]"); if (b) move(Number(b.dataset.d)); };
+  addEventListener("keydown", (e) => { if (e.key === "ArrowLeft") move(-1); if (e.key === "ArrowRight") move(1); });
+  addEventListener("resize", fit); fit();
+  return { render };
+}
+const replayUrl = (n) => `${location.pathname}?room=${room}&role=replay#${n}`;
 const logUrl = () => `${location.pathname}?room=${room}&role=log`;
 function Log() {
   document.body.className = "log";
@@ -193,19 +238,16 @@ function Log() {
   return {
     render() {
       const g = game(), ps = players(), cards = [];
-      // いまの問題は、得点を加算するまで出さない（回答のネタバレ防止）
-      for (let n = 1; n <= g.round; n++) {
+      for (const n of doneRounds(S)) {
         const k = "r" + n, ans = S.answers?.[k] || {}, mk = S.marks?.[k] || {};
-        if (n === g.round && !g.scored) continue;
         const h = S.history?.[k] || (n === g.round ? { buzzer: g.buzzer, judged: g.judged, delta: g.lastDelta } : null);
-        if (!h && !Object.keys(ans).length) continue;
         const list = ps.filter((p) => p.x !== HOST_X || ans[p.id] || h?.buzzer === p.id).sort((a, b) => (b.id === h?.buzzer) - (a.id === h?.buzzer));
         cards.push(`<section><header><b>第 ${n} 問</b><small>${TAG}</small></header>
           ${h?.buzzer ? `<p>⚡ ${esc(nameOf(h.buzzer))} さんが早押し → ${h.judged === "correct" ? "⭕ 正解" : "❌ 不正解"}</p>` : ""}
           <div class="lgrid">${list.map((p) => {
             const d = h?.delta?.[p.id], buz = h?.buzzer === p.id, ok = buz ? h.judged === "correct" : !!mk[p.id];
             return `<div class="${ok ? "ok" : ""}${buz ? " buz" : ""}">${avatar(p, "mini")}<span><i>${esc(p.name)}${d ? `<em>${d > 0 ? "+" : ""}${d}</em>` : ""}</i>${esc(ans[p.id]?.text?.trim() || "（無回答）")}</span></div>`;
-          }).join("")}</div></section>`);
+          }).join("")}</div></section><a class="loglink" href="${replayUrl(n)}">📺 第 ${n} 問をスクリーンと同じ表示で見る</a>`);
       }
       const html = cards.join("") || `<p class="none">まだ終わった問題がないよ</p>`;
       if (html !== key) { key = html; app.innerHTML = html; }
@@ -222,7 +264,7 @@ function Screen() {
     <main><div class="grid"></div><div class="rank hidden"></div></main>
     <div class="qr hidden"><div class="qrbox"></div><p>スマホで読み取って参加！</p><p class="url"></p></div>
     <div class="end hidden"></div>
-    <button class="soundbtn">🔊 クリックで効果音ON</button>`;
+    ${role === "shot" ? "" : '<button class="soundbtn">🔊 クリックで効果音ON</button>'}`;
   const end = app.querySelector(".end");
   let endKey = "";
   const renderEnd = (g) => {
@@ -247,7 +289,7 @@ function Screen() {
   };
   const $ = (s) => app.querySelector(s);
   const grid = $(".grid"), rank = $(".rank"), statusEl = $(".status"), qr = $(".qr");
-  $(".soundbtn").onclick = (e) => { audio = new AudioContext(); e.target.remove(); };
+  if (role !== "shot") $(".soundbtn").onclick = (e) => { audio = new AudioContext(); e.target.remove(); };
   $(".url").textContent = playerUrl();
   if (window.qrcode) {
     const qc = window.qrcode(0, "M"); qc.addData(playerUrl()); qc.make();
