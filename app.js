@@ -152,6 +152,13 @@ function attendance() {
   return { on, away, yet, total: on.length + away.length + yet.length };
 }
 
+// 参加用QR：第1問の読み上げを始めるまでは、全員が名前を選ぶまで自動で出す。司会のボタン（qrMode: on / off）が優先。
+function qrShown() {
+  const g = game();
+  if (g.qrMode) return g.qrMode === "on";
+  return g.round === 1 && timing(g).phase === "idle" && attendance().yet.length > 0;
+}
+
 // ---------- トップ ----------
 function Landing() {
   document.body.className = "landing";
@@ -193,7 +200,7 @@ function Screen() {
       $(".round").textContent = `第 ${g.round} 問`;
       statusEl.textContent = statusText(g, t);
       statusEl.className = "status " + t.phase + (g.judged ? " " + g.judged : "");
-      qr.classList.toggle("hidden", !g.showQR);
+      qr.classList.toggle("hidden", !qrShown());
 
       // 効果音
       const secLeft = t.phase === "countdown" ? sec(t.remain) : null;
@@ -304,7 +311,7 @@ function Host() {
     },
     next: () => { const g = game(); store.set("game", { round: g.round + 1, view: "grid" }); },
     view: () => store.update({ "game/view": game().view === "rank" ? "grid" : "rank" }),
-    qr: () => store.update({ "game/showQR": !game().showQR }),
+    qr: () => store.update({ "game/qrMode": qrShown() ? "off" : "on" }),
     redo: (btn) => twoTap(btn, () => {
       store.update({
         "game/buzzer": null, "game/buzzAt": null, "game/submittedAt": null, "game/closedAt": null,
