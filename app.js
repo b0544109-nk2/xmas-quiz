@@ -1,7 +1,7 @@
 import { openStore } from "./store.js?v=7";
 import { initStage } from "./stage.js?v=12";
 import { DRUM_MS, TAG, buildCard, medalOf, ranking, shareText, winnersOf } from "./end.js?v=17";
-import { buildShot } from "./shot.js?v=17";
+import { buildShot } from "./shot.js?v=18";
 
 const q = new URLSearchParams(location.search);
 const room = (q.get("room") || "xmas").replace(/[^\w-]/g, "") || "xmas";
@@ -208,6 +208,33 @@ function pastState(st, n = Number(location.hash.slice(1)) || 1) {
   const h = st.history?.["r" + n] || (n === (g.round || 1) ? { buzzer: g.buzzer, judged: g.judged, delta: g.lastDelta } : {});
   return { ...st, game: { round: n, qrMode: "off", reveal: 2, scored: true, buzzer: h.buzzer || null, judged: h.judged || null, lastDelta: h.delta || {}, buzzAt: 1, submittedAt: 1, closedAt: 1 } };
 }
+// 終わった問題を画像ファイルにする。tall はスマホ向けの縦長
+async function makeShot(past, n, tall = false) {
+  const g = past.game, ans = past.answers?.["r" + n] || {}, mk = past.marks?.["r" + n] || {};
+  let ps = Object.entries(past.players || {}).map(([id, p]) => ({ id, ...p })).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  if (tall) ps = ps.filter((p) => p.x !== HOST_X || ans[p.id] || g.buzzer === p.id).sort((a, b) => (b.id === g.buzzer) - (a.id === g.buzzer));
+  const status = g.judged === "correct" ? "⭕ 正解！" : g.judged === "wrong" ? "❌ 不正解… 全員オープン！" : "全員オープン！";
+  const tiles = ps.map((p) => {
+    const buz = p.id === g.buzzer;
+    return { ...p, buz, text: ans[p.id]?.text?.trim() || "（無回答）", delta: g.lastDelta?.[p.id] || 0,
+      ok: buz ? g.judged === "correct" : !!mk[p.id], ng: buz && g.judged === "wrong" };
+  });
+  const blob = await buildShot({ n, status, judged: g.judged, tiles, hueOf, tall });
+  return new File([blob], `yuru-xmas-2026-q${String(n).padStart(2, "0")}${tall ? "-tate" : ""}.png`, { type: "image/png" });
+}
+// スマホは共有画面から「画像を保存」（写真アプリに入る）。パソコンはそのままダウンロード。
+// 戻り値 "again" は、時間がかかって共有画面を開けなかったとき（もう一度タップすれば開ける）
+async function saveImage(file) {
+  if (matchMedia("(pointer: coarse)").matches && navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); return; } catch (e) {
+      if (e.name === "AbortError") return;
+      if (e.name === "NotAllowedError") return "again";
+    }
+  }
+  const a = document.createElement("a"), url = URL.createObjectURL(file);
+  a.href = url; a.download = file.name; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
 // スクリーンと同じ画面（1280×720）を、端末の幅に合わせて縮めて見せる
 function Replay() {
   document.body.className = "replay";
@@ -235,29 +262,13 @@ function Replay() {
     shotKey = key; file = null; saveBtn.disabled = true; saveBtn.textContent = ok ? "画像を準備中…" : "🖼 画像を保存";
     clearTimeout(timer);
     if (!ok) return;
-    const ps = Object.entries(past.players || {}).map(([id, p]) => ({ id, ...p })).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-    const g = past.game, status = g.judged === "correct" ? "⭕ 正解！" : g.judged === "wrong" ? "❌ 不正解… 全員オープン！" : "全員オープン！";
-    const tiles = ps.map((p) => {
-      const buz = p.id === g.buzzer;
-      return { ...p, text: past.answers?.["r" + n]?.[p.id]?.text?.trim() || "（無回答）", delta: g.lastDelta?.[p.id] || 0,
-        ok: buz ? g.judged === "correct" : !!past.marks?.["r" + n]?.[p.id], ng: buz && g.judged === "wrong" };
-    });
-    timer = setTimeout(() => buildShot({ n, status, judged: g.judged, tiles, hueOf }).then((blob) => {
+    timer = setTimeout(() => makeShot(past, n).then((f) => {
       if (key !== shotKey) return;
-      file = new File([blob], `yuru-xmas-2026-q${String(n).padStart(2, "0")}.png`, { type: "image/png" });
+      file = f;
       saveBtn.disabled = false; saveBtn.textContent = "🖼 画像を保存";
     }).catch(() => { if (key === shotKey) saveBtn.textContent = "画像を作れなかったよ"; }), 150);
   };
-  saveBtn.onclick = async () => {
-    if (!file) return;
-    // スマホは共有画面から「画像を保存」（写真アプリに入る）。パソコンはそのままダウンロード
-    if (matchMedia("(pointer: coarse)").matches && navigator.canShare?.({ files: [file] })) {
-      try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === "AbortError") return; }
-    }
-    const a = document.createElement("a"), url = URL.createObjectURL(file);
-    a.href = url; a.download = file.name; document.body.append(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
-  };
+  saveBtn.onclick = () => file && saveImage(file);
   const move = (d) => { const ds = doneRounds(S), m = ds[ds.indexOf(n) + d]; if (m) go(m); };
   box.onclick = () => document.body.classList.toggle("clean");
   app.querySelector("nav").onclick = (e) => { const b = e.target.closest("[data-d]"); if (b) move(Number(b.dataset.d)); };
@@ -269,7 +280,19 @@ const replayUrl = (n) => `${location.pathname}?room=${room}&role=replay#${n}`;
 const logUrl = () => `${location.pathname}?room=${room}&role=log`;
 function Log() {
   document.body.className = "log";
-  let key = null;
+  let key = null, files = {};
+  app.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-save]");
+    if (!b || b.disabled) return;
+    const n = Number(b.dataset.save), cache = files;
+    b.disabled = true; b.textContent = "画像を作っています…";
+    let label = "🖼 画像を保存";
+    try {
+      cache[n] ||= await makeShot(pastState(S, n), n, true);
+      if (await saveImage(cache[n]) === "again") label = "できたよ！もう一度タップで保存";
+    } catch { label = "作れなかったよ。もう一度タップ"; }
+    b.disabled = false; b.textContent = label;
+  });
   return {
     render() {
       const g = game(), ps = players(), cards = [];
@@ -282,10 +305,10 @@ function Log() {
           <div class="lgrid">${list.map((p) => {
             const d = h?.delta?.[p.id], buz = h?.buzzer === p.id, ok = buz ? h.judged === "correct" : !!mk[p.id];
             return `<div class="${ok ? "ok" : ""}${buz ? " buz" : ""}">${avatar(p, "mini")}<span><i>${esc(p.name)}${d ? `<em>${d > 0 ? "+" : ""}${d}</em>` : ""}</i>${esc(ans[p.id]?.text?.trim() || "（無回答）")}</span></div>`;
-          }).join("")}</div></section><a class="loglink" href="${replayUrl(n)}">📺 第 ${n} 問をスクリーンと同じ表示で見る・画像に保存</a>`);
+          }).join("")}</div></section><button class="logsave" data-save="${n}">🖼 画像を保存</button><a class="loglink" href="${replayUrl(n)}">📺 第 ${n} 問をスクリーンと同じ表示（横長）で見る</a>`);
       }
       const html = cards.join("") || `<p class="none">まだ終わった問題がないよ</p>`;
-      if (html !== key) { key = html; app.innerHTML = html; }
+      if (html !== key) { key = html; files = {}; app.innerHTML = html; }
     },
   };
 }

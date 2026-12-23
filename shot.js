@@ -1,8 +1,10 @@
-// 1問ぶんの「全員オープン」画面を、スクリーンと同じ並びで 1920×1080 の画像にする
+// 1問ぶんの「全員オープン」画面を画像にする。
+// ふつうはスクリーンと同じ並びの 1920×1080、tall はスマホ向けの縦長（幅1080・2列）
 import { TAG, loadIcon, rr } from "./end.js?v=17";
 
-export async function buildShot({ n, status, judged, tiles, hueOf }) {
-  const W = 1920, H = 1080, M = 39, G = 13;
+export async function buildShot({ n, status, judged, tiles, hueOf, tall = false }) {
+  const M = 39, G = 13, cols = tall ? 2 : Math.max(1, Math.ceil(Math.sqrt(tiles.length))), rows = Math.max(1, Math.ceil(tiles.length / cols));
+  const W = tall ? 1080 : 1920, H = tall ? 219 + rows * (170 + G) + 26 : 1080;
   const cv = document.createElement("canvas"); cv.width = W; cv.height = H;
   const c = cv.getContext("2d");
   const font = (px) => { c.font = `800 ${px}px "M PLUS Rounded 1c","Hiragino Maru Gothic ProN",sans-serif`; };
@@ -24,11 +26,10 @@ export async function buildShot({ n, status, judged, tiles, hueOf }) {
 
   const bg = c.createRadialGradient(W / 2, 0, 0, W / 2, 0, W * 0.7); bg.addColorStop(0, "#173d2a"); bg.addColorStop(1, "#0f2a1d");
   c.fillStyle = bg; c.fillRect(0, 0, W, H);
-  text("🎄 あらすじクイズ", M, 45, 34, "#f2c14e", "left"); text(TAG, W / 2, 45, 34, "#f2c14e"); text(`第 ${n} 問`, W - M, 45, 34, "#fff", "right");
+  text("🎄 あらすじクイズ", M, 45, 34, "#f2c14e", "left"); text(TAG, tall ? W * 0.59 : W / 2, 45, 34, "#f2c14e"); text(`第 ${n} 問`, W - M, 45, 34, "#fff", "right");
   rr(c, M, 85, W - M * 2, 118, 20); c.fillStyle = judged === "correct" ? "#2bb673" : judged === "wrong" ? "#d7263d" : "#0006"; c.fill();
-  text(status, W / 2, 146, 74, "#fff");
+  text(status, W / 2, 146, tall ? 62 : 74, "#fff");
 
-  const cols = Math.max(1, Math.ceil(Math.sqrt(tiles.length))), rows = Math.max(1, Math.ceil(tiles.length / cols));
   const top = 219, w = (W - M * 2 - G * (cols - 1)) / cols, h = (H - top - 21 - G * (rows - 1)) / rows;
   tiles.forEach((t, i) => {
     const x = M + (i % cols) * (w + G), y = top + Math.floor(i / cols) * (h + G);
