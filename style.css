@@ -283,3 +283,13 @@ body.replay #app { min-height: 100vh; display: flex; flex-direction: column; ali
   .replay nav { position: fixed; bottom: 8px; left: 50%; transform: translateX(-50%); margin: 0; padding: 8px 14px; border-radius: 16px; background: #000c; white-space: nowrap; }
   .replay p { display: none; }
 }
+
+.replay nav { flex-wrap: wrap; }
+.replay nav .save { background: var(--gold); }
+@media (orientation: portrait) { .replay nav .save { flex-basis: 90%; } }
+@media (orientation: landscape) { .replay nav { flex-wrap: nowrap; } }
+
+html:has(body.replay) { height: 100%; overflow: hidden; }
+.shotbox { position: relative; width: 0; height: 0; }
+.shotbox iframe { position: absolute; left: 0; top: 0; }
+.tile .ans { height: auto; line-height: 1.25; }

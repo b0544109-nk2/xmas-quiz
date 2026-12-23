@@ -16,14 +16,14 @@ export function shareText(me) {
   return `【${TAG}】\nあらすじクイズ ${me.name} は ${me.score}点で${me.rank === 1 && me.score > 0 ? "優勝" : me.rank + "位"}！${medalOf(me.rank)}`;
 }
 
-function loadIcon(p) {
+export function loadIcon(p) {
   return new Promise((ok) => {
     if (!p.x) return ok(null);
     const im = new Image(); im.onload = () => ok(im); im.onerror = () => ok(null);
     im.src = `icons/${encodeURIComponent(p.x)}.jpg`; // 同じサイトの画像だけ使う（ほかだと画像として保存できなくなる）
   });
 }
-function rr(c, x, y, w, h, r) { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+export function rr(c, x, y, w, h, r) { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
 
 // 参加者ひとり分の成績カード（1080×1080 の画像）
 export async function buildCard(me, rows, hueOf) {

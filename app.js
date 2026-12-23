@@ -1,6 +1,7 @@
 import { openStore } from "./store.js?v=7";
 import { initStage } from "./stage.js?v=12";
-import { DRUM_MS, TAG, buildCard, medalOf, ranking, shareText, winnersOf } from "./end.js?v=13";
+import { DRUM_MS, TAG, buildCard, medalOf, ranking, shareText, winnersOf } from "./end.js?v=16";
+import { buildShot } from "./shot.js?v=16";
 
 const q = new URLSearchParams(location.search);
 const room = (q.get("room") || "xmas").replace(/[^\w-]/g, "") || "xmas";
@@ -201,8 +202,8 @@ function doneRounds(st) {
   return out;
 }
 // 終わった問題を「全員オープン」の状態に戻したデータ。これをスクリーンの画面にそのまま渡す（保存データは変えない）
-function pastState(st) {
-  const n = Number(location.hash.slice(1)) || 1, g = st.game || {};
+function pastState(st, n = Number(location.hash.slice(1)) || 1) {
+  const g = st.game || {};
   if (!doneRounds(st).includes(n)) return { players: st.players, game: { round: n, qrMode: "off" } };
   const h = st.history?.["r" + n] || (n === (g.round || 1) ? { buzzer: g.buzzer, judged: g.judged, delta: g.lastDelta } : {});
   return { ...st, game: { round: n, qrMode: "off", reveal: 2, scored: true, buzzer: h.buzzer || null, judged: h.judged || null, lastDelta: h.delta || {}, buzzAt: 1, submittedAt: 1, closedAt: 1 } };
@@ -211,17 +212,51 @@ function pastState(st) {
 function Replay() {
   document.body.className = "replay";
   app.innerHTML = `<div class="shotbox"><iframe title="スクリーン" src="${location.pathname}?room=${room}&role=shot${location.hash || "#1"}"></iframe></div>
-    <nav><button data-d="-1">◀ 前</button><b></b><button data-d="1">次 ▶</button></nav><p>画面をタップすると、下のボタンが消えてスクショしやすくなるよ</p>`;
+    <nav><button data-d="-1">◀ 前</button><b></b><button data-d="1">次 ▶</button><button class="save" disabled>画像を準備中…</button></nav><p>画面をタップすると、下のボタンが消えてスクショしやすくなるよ</p>`;
   const box = app.querySelector(".shotbox"), fr = app.querySelector("iframe"), label = app.querySelector("nav b");
   let n = Number(location.hash.slice(1)) || 1;
   const go = (m) => { n = m; history.replaceState(null, "", "#" + n); fr.contentWindow.location.hash = n; render(); };
-  const fit = () => { const k = Math.min(innerWidth / 1280, innerHeight / 720); fr.style.transform = `scale(${k})`; box.style.width = 1280 * k + "px"; box.style.height = 720 * k + "px"; };
+  const fit = () => { const d = document.documentElement, k = Math.min(d.clientWidth / 1280, d.clientHeight / 720); fr.style.transform = `scale(${k})`; box.style.width = 1280 * k + "px"; box.style.height = 720 * k + "px"; };
   const render = () => {
     const ds = doneRounds(S), i = ds.indexOf(n);
     if (ds.length && i < 0) return go(ds[0]);
+    prepare(i >= 0);
     label.textContent = ds.length ? `第 ${n} 問（${i + 1} / ${ds.length}）` : "まだ終わった問題がないよ";
     app.querySelector("[data-d='-1']").disabled = i <= 0;
     app.querySelector("[data-d='1']").disabled = i < 0 || i >= ds.length - 1;
+  };
+  // 画像は先に作っておく（押してから作ると、iPhone で共有画面が開けないことがある）
+  const saveBtn = app.querySelector(".save");
+  let shotKey = "", file = null, timer;
+  const prepare = (ok) => {
+    const past = ok ? pastState(S, n) : null;
+    const key = ok ? JSON.stringify([n, past.players, past.answers?.["r" + n], past.marks?.["r" + n], past.game]) : "";
+    if (key === shotKey) return;
+    shotKey = key; file = null; saveBtn.disabled = true; saveBtn.textContent = ok ? "画像を準備中…" : "🖼 画像を保存";
+    clearTimeout(timer);
+    if (!ok) return;
+    const ps = Object.entries(past.players || {}).map(([id, p]) => ({ id, ...p })).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+    const g = past.game, status = g.judged === "correct" ? "⭕ 正解！" : g.judged === "wrong" ? "❌ 不正解… 全員オープン！" : "全員オープン！";
+    const tiles = ps.map((p) => {
+      const buz = p.id === g.buzzer;
+      return { ...p, text: past.answers?.["r" + n]?.[p.id]?.text?.trim() || "（無回答）", delta: g.lastDelta?.[p.id] || 0,
+        ok: buz ? g.judged === "correct" : !!past.marks?.["r" + n]?.[p.id], ng: buz && g.judged === "wrong" };
+    });
+    timer = setTimeout(() => buildShot({ n, status, judged: g.judged, tiles, hueOf }).then((blob) => {
+      if (key !== shotKey) return;
+      file = new File([blob], `yuru-xmas-2026-q${String(n).padStart(2, "0")}.png`, { type: "image/png" });
+      saveBtn.disabled = false; saveBtn.textContent = "🖼 画像を保存";
+    }).catch(() => { if (key === shotKey) saveBtn.textContent = "画像を作れなかったよ"; }), 150);
+  };
+  saveBtn.onclick = async () => {
+    if (!file) return;
+    // スマホは共有画面から「画像を保存」（写真アプリに入る）。パソコンはそのままダウンロード
+    if (matchMedia("(pointer: coarse)").matches && navigator.canShare?.({ files: [file] })) {
+      try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === "AbortError") return; }
+    }
+    const a = document.createElement("a"), url = URL.createObjectURL(file);
+    a.href = url; a.download = file.name; document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
   };
   const move = (d) => { const ds = doneRounds(S), m = ds[ds.indexOf(n) + d]; if (m) go(m); };
   box.onclick = () => document.body.classList.toggle("clean");
@@ -247,12 +282,21 @@ function Log() {
           <div class="lgrid">${list.map((p) => {
             const d = h?.delta?.[p.id], buz = h?.buzzer === p.id, ok = buz ? h.judged === "correct" : !!mk[p.id];
             return `<div class="${ok ? "ok" : ""}${buz ? " buz" : ""}">${avatar(p, "mini")}<span><i>${esc(p.name)}${d ? `<em>${d > 0 ? "+" : ""}${d}</em>` : ""}</i>${esc(ans[p.id]?.text?.trim() || "（無回答）")}</span></div>`;
-          }).join("")}</div></section><a class="loglink" href="${replayUrl(n)}">📺 第 ${n} 問をスクリーンと同じ表示で見る</a>`);
+          }).join("")}</div></section><a class="loglink" href="${replayUrl(n)}">📺 第 ${n} 問をスクリーンと同じ表示で見る・画像に保存</a>`);
       }
       const html = cards.join("") || `<p class="none">まだ終わった問題がないよ</p>`;
       if (html !== key) { key = html; app.innerHTML = html; }
     },
   };
+}
+
+// 長い回答は、名前や⭕❌に重ならない大きさまで文字を小さくする
+function fitAnswer(e) {
+  e.style.fontSize = "";
+  let px = parseFloat(getComputedStyle(e).fontSize);
+  const max = e.parentElement.clientHeight * 0.58;
+  if (!max) { delete e.dataset.size; return; } // 順位表などで隠れている間は、次に見えたときに測る
+  while (e.scrollHeight > max && px > 8) { px *= 0.93; e.style.fontSize = px + "px"; }
 }
 
 // ---------- スクリーン ----------
@@ -360,7 +404,8 @@ function Screen() {
         const txt = ans[p.id]?.text?.trim();
         tile.querySelector(".typing").textContent = g.buzzer ? (txt ? "✍️ 回答あり" : "…") : "";
         tile.querySelector(".pts").textContent = `${p.score} pt`;
-        tile.querySelector(".ans").textContent = txt || "（無回答）";
+        const ansEl = tile.querySelector(".ans"), shown = txt || "（無回答）", size = `${innerWidth}x${innerHeight}`;
+        if (ansEl.textContent !== shown || ansEl.dataset.size !== size) { ansEl.textContent = shown; ansEl.dataset.size = size; fitAnswer(ansEl); }
         const d = g.scored ? g.lastDelta?.[p.id] : 0;
         tile.querySelector(".delta").textContent = d ? (d > 0 ? `+${d}` : d) : "";
       }
